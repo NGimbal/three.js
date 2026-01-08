@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgl - exporter - layered svg</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+		<link type="text/css" rel="stylesheet" href="main.css">
+		<style>
+			#svg-preview {
+				position: absolute;
+				right: 20px;
+				top: 80px;
+				background: white;
+				border: 1px solid #ccc;
+				box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+			}
+			#svg-preview svg {
+				display: block;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="info">
+			<a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> - Layered SVG Exporter<br/>
+			Generates artist-friendly layered vector graphics from 3D meshes
+		</div>
+		<div id="svg-preview"></div>
+
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.module.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+
+		<script type="module">
+
+			import * as THREE from 'three';
+
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { LayeredSVGExporter } from 'three/addons/exporters/LayeredSVGExporter.js';
+			import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+			let container, renderer, scene, camera, controls;
+			let currentMesh;
+			let exporter;
+
+			const params = {
+				model: 'torus',
+				wireframe: false,
+				showSVG: true,
+				svgWidth: 400,
+				svgHeight: 300,
+				splineTolerance: 1.0,
+				includeContours: true,
+				contourWidth: 2,
+				useCurvatureWeighting: true,
+				exportSVG: exportSVG,
+				updatePreview: updatePreview
+			};
+
+			init();
+
+			function init() {
+
+				container = document.createElement( 'div' );
+				document.body.appendChild( container );
+
+				// Renderer
+				renderer = new THREE.WebGLRenderer( { antialias: true } );
+				renderer.setPixelRatio( window.devicePixelRatio );
+				renderer.setSize( window.innerWidth, window.innerHeight );
+				renderer.setAnimationLoop( animate );
+				container.appendChild( renderer.domElement );
+
+				// Scene
+				scene = new THREE.Scene();
+				scene.background = new THREE.Color( 0xf0f0f0 );
+
+				// Camera
+				camera = new THREE.PerspectiveCamera( 45, window.innerWidth / window.innerHeight, 0.1, 100 );
+				camera.position.set( 4, 2, 4 );
+
+				// Controls
+				controls = new OrbitControls( camera, renderer.domElement );
+				controls.addEventListener( 'change', () => {
+
+					if ( params.showSVG ) updatePreview();
+
+				} );
+
+				// Lights
+				scene.add( new THREE.AmbientLight( 0x404040 ) );
+
+				const directionalLight = new THREE.DirectionalLight( 0xffffff, 1 );
+				directionalLight.position.set( 1, 1, 1 );
+				scene.add( directionalLight );
+
+				// Grid helper
+				const gridHelper = new THREE.GridHelper( 10, 10, 0x888888, 0xcccccc );
+				scene.add( gridHelper );
+
+				// Exporter
+				exporter = new LayeredSVGExporter();
+
+				// Initial model
+				createModel( params.model );
+
+				// GUI
+				const gui = new GUI();
+
+				gui.add( params, 'model', [ 'torus', 'knot', 'sphere', 'cylinder', 'cone', 'dodecahedron', 'custom' ] )
+					.onChange( createModel );
+
+				gui.add( params, 'wireframe' ).onChange( ( value ) => {
+
+					if ( currentMesh ) currentMesh.material.wireframe = value;
+
+				} );
+
+				const svgFolder = gui.addFolder( 'SVG Export' );
+				svgFolder.add( params, 'showSVG' ).onChange( updatePreview );
+				svgFolder.add( params, 'svgWidth', 100, 800, 10 ).onChange( updatePreview );
+				svgFolder.add( params, 'svgHeight', 100, 600, 10 ).onChange( updatePreview );
+				svgFolder.add( params, 'splineTolerance', 0.1, 5, 0.1 ).onChange( updatePreview );
+				svgFolder.add( params, 'includeContours' ).onChange( updatePreview );
+				svgFolder.add( params, 'contourWidth', 0.5, 5, 0.5 ).onChange( updatePreview );
+				svgFolder.add( params, 'useCurvatureWeighting' ).onChange( updatePreview );
+
+				const exportFolder = gui.addFolder( 'Export' );
+				exportFolder.add( params, 'exportSVG' ).name( 'Download SVG' );
+				exportFolder.add( params, 'updatePreview' ).name( 'Refresh Preview' );
+
+				// Initial preview
+				setTimeout( updatePreview, 100 );
+
+				// Resize handler
+				window.addEventListener( 'resize', onWindowResize );
+
+			}
+
+			function createModel( type ) {
+
+				if ( currentMesh ) {
+
+					scene.remove( currentMesh );
+					currentMesh.geometry.dispose();
+					currentMesh.material.dispose();
+
+				}
+
+				let geometry;
+				const material = new THREE.MeshLambertMaterial( {
+					color: 0x3399ff,
+					wireframe: params.wireframe
+				} );
+
+				switch ( type ) {
+
+					case 'torus':
+						geometry = new THREE.TorusGeometry( 1, 0.4, 32, 48 );
+						break;
+
+					case 'knot':
+						geometry = new THREE.TorusKnotGeometry( 0.8, 0.25, 128, 32 );
+						break;
+
+					case 'sphere':
+						geometry = new THREE.SphereGeometry( 1, 32, 24 );
+						break;
+
+					case 'cylinder':
+						geometry = new THREE.CylinderGeometry( 0.5, 0.8, 2, 32 );
+						break;
+
+					case 'cone':
+						geometry = new THREE.ConeGeometry( 1, 2, 32 );
+						break;
+
+					case 'dodecahedron':
+						geometry = new THREE.DodecahedronGeometry( 1, 0 );
+						break;
+
+					case 'custom':
+						geometry = createCustomGeometry();
+						break;
+
+					default:
+						geometry = new THREE.TorusGeometry( 1, 0.4, 32, 48 );
+
+				}
+
+				currentMesh = new THREE.Mesh( geometry, material );
+				currentMesh.position.y = 1;
+				scene.add( currentMesh );
+
+				updatePreview();
+
+			}
+
+			function createCustomGeometry() {
+
+				// Create an interesting self-occluding shape
+				const group = new THREE.Group();
+
+				// Bent cylinder (like the paper's example)
+				const curve = new THREE.CatmullRomCurve3( [
+					new THREE.Vector3( - 1.5, 0, 0 ),
+					new THREE.Vector3( - 0.5, 0, 0.5 ),
+					new THREE.Vector3( 0.5, 0, - 0.5 ),
+					new THREE.Vector3( 1.5, 0, 0 )
+				] );
+
+				const geometry = new THREE.TubeGeometry( curve, 64, 0.3, 16, false );
+				return geometry;
+
+			}
+
+			function updatePreview() {
+
+				const previewContainer = document.getElementById( 'svg-preview' );
+
+				if ( ! params.showSVG ) {
+
+					previewContainer.style.display = 'none';
+					return;
+
+				}
+
+				previewContainer.style.display = 'block';
+
+				try {
+
+					const svg = exporter.export( scene, camera, {
+						width: params.svgWidth,
+						height: params.svgHeight,
+						splineTolerance: params.splineTolerance,
+						includeContours: params.includeContours,
+						contourStrokeWidth: params.contourWidth,
+						useCurvatureWeighting: params.useCurvatureWeighting,
+						debug: false
+					} );
+
+					// Clear previous preview
+					previewContainer.innerHTML = '';
+					previewContainer.appendChild( svg );
+
+				} catch ( error ) {
+
+					console.error( 'Export error:', error );
+					previewContainer.innerHTML = '<p style="color: red; padding: 20px;">Export error - see console</p>';
+
+				}
+
+			}
+
+			function exportSVG() {
+
+				try {
+
+					exporter.exportToFile( scene, camera, 'layered-export.svg', {
+						width: params.svgWidth * 2,
+						height: params.svgHeight * 2,
+						splineTolerance: params.splineTolerance,
+						includeContours: params.includeContours,
+						contourStrokeWidth: params.contourWidth,
+						useCurvatureWeighting: params.useCurvatureWeighting
+					} );
+
+				} catch ( error ) {
+
+					console.error( 'Export error:', error );
+					alert( 'Export failed - see console for details' );
+
+				}
+
+			}
+
+			function animate() {
+
+				renderer.render( scene, camera );
+
+			}
+
+			function onWindowResize() {
+
+				camera.aspect = window.innerWidth / window.innerHeight;
+				camera.updateProjectionMatrix();
+				renderer.setSize( window.innerWidth, window.innerHeight );
+
+			}
+
+		</script>
+	</body>
+</html>
